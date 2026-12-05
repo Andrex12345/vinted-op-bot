@@ -43,6 +43,19 @@ SEARCHES = [
     {"name": "Tuta Nike", "query": "tuta nike", "resale": 47},
     {"name": "Nike Tech", "query": "nike tech fleece", "resale": 60},
     {"name": "Completo Nike TN", "query": "completo nike tn", "resale": 60},
+    # altre lingue (annunci scritti in inglese/francese)
+    {"name": "Nike tracksuit", "query": "nike tracksuit", "resale": 47},
+    {"name": "Ensemble Nike", "query": "ensemble nike", "resale": 47},
+    {"name": "Survetement Nike", "query": "survetement nike", "resale": 47},
+    {"name": "Nike Windrunner", "query": "nike windrunner", "resale": 47},
+    # varianti e plurali
+    {"name": "Completi Nike", "query": "completi nike", "resale": 47},
+    {"name": "Tute Nike", "query": "tute nike", "resale": 47},
+    {"name": "Nike Tech completo", "query": "nike tech completo", "resale": 60},
+    {"name": "Tuta Nike TN", "query": "tuta nike tn", "resale": 60},
+    {"name": "Jogging Nike", "query": "jogging nike", "resale": 47},
+    {"name": "Nike set 2 pezzi", "query": "nike set 2 pezzi", "resale": 47},
+    {"name": "Tuta Nike acetato", "query": "tuta nike acetato", "resale": 47},
 ]
 
 # Prefiltro leggero, gratuito: l'AI fa il resto
@@ -352,3 +365,4 @@ if __name__ == "__main__":
             time.sleep(LOOP_SECONDS)
     else:
         run_once()
+      
