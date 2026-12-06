@@ -458,4 +458,32 @@ def run_once():
         state["seeded"] = True
         state["tag"] = SEED_TAG
         tg("sendMessage", chat_id=CHAT_ID,
-           text="✅ Bot Vinted attivo (modalità AI: %s). D
+           text="✅ Bot Vinted attivo (modalità AI: %s). Da ora ricevi le tute Nike nuove." % AI_MODE)
+    if quota_hit and now - state["last_quota_alert"] > ALERT_EVERY:
+        tg("sendMessage", chat_id=CHAT_ID,
+           text="⏳ Limite Gemini raggiunto: i prossimi annunci arrivano senza verifica AI.")
+        state["last_quota_alert"] = now
+    if not ok_searches and errors and now - state["last_alert"] > ALERT_EVERY:
+        tg("sendMessage", chat_id=CHAT_ID,
+           text="⚠️ Il bot Vinted non riesce a leggere le ricerche.\n" + errors[0][:300])
+        state["last_alert"] = now
+    state["seen"] = list(seen | (new_ids - deferred))
+    state["seeded_q"] = sorted(seeded_q)
+    if ok_searches:       # se Vinted blocca, il giro dopo riprova le stesse ricerche
+        state["cursor"] = (state.get("cursor", 0) + len(batch)) % len(SEARCHES)
+    save_state(state)
+    print(f"Fatto. Modalita AI: {AI_MODE}. Ricerche ok: {ok_searches}/{len(batch)} (di {len(SEARCHES)} totali). "
+          f"Candidati: {len(candidates)}. Chiamate AI: {ai_calls}. Scartati: {discarded}. "
+          f"Notifiche: {sent}. In coda: {len(deferred)}")
+
+
+if __name__ == "__main__":
+    if not TOKEN or not CHAT_ID:
+        raise SystemExit("Imposta TELEGRAM_TOKEN e TELEGRAM_CHAT_ID")
+    if os.environ.get("LOOP") == "1":
+        while True:
+            run_once()
+            time.sleep(LOOP_SECONDS)
+    else:
+        run_once()
+        
