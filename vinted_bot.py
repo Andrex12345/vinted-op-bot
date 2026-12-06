@@ -9,6 +9,7 @@ import base64
 import html
 import json
 import os
+import random
 import re
 import time
 import requests
@@ -38,6 +39,7 @@ MIN_MARGIN = 0
 DROP_WORN = True
 MAX_PER_RUN = 25         # massimo notifiche per giro (gli altri passano al giro dopo)
 MAX_AI_PER_RUN = 20      # chiamate AI per giro (solo hybrid/strict)
+SEARCHES_PER_RUN = 10    # ricerche per giro, a rotazione (0 = tutte). Meno richieste = meno rischio di blocco
 REQUIRE_BRAND = "nike"
 REQUIRE_SET_WORD = True  # in off/hybrid il titolo deve indicare un completo (tuta, completo, set...)
 
@@ -108,6 +110,8 @@ SET_WORDS = [
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/124.0 Safari/537.36")
 QUOTA = "QUOTA"
+REFRESH_BUDGET = [1]
+MAX_BLOCKS = 3   # dopo 3 blocchi di fila (403/429) il giro si ferma
 
 
 # ---------------------------------------------------------------
@@ -151,7 +155,8 @@ def fetch(session, search):
               "order": "newest_first", "per_page": 30, "page": 1}
     for attempt in range(2):
         r = session.get(API, params=params, headers=api_headers(session), timeout=20)
-        if r.status_code in (401, 403) and attempt == 0:
+        if r.status_code in (401, 403) and attempt == 0 and REFRESH_BUDGET[0] > 0:
+            REFRESH_BUDGET[0] -= 1      # al massimo una nuova sessione per giro
             session = new_session()
             continue
         break
@@ -342,7 +347,8 @@ def notify(item, s, price, ai):
 # STATO
 # ---------------------------------------------------------------
 def load_state():
-    base = {"seen": [], "seeded": False, "last_alert": 0, "last_quota_alert": 0, "tag": ""}
+    base = {"seen": [], "seeded": False, "last_alert": 0, "last_quota_alert": 0, "tag": "",
+            "seeded_q": [], "cursor": 0}
     if os.path.exists(SEEN_FILE):
         with open(SEEN_FILE) as f:
             data = json.load(f)
@@ -362,30 +368,53 @@ def save_state(state):
 # ---------------------------------------------------------------
 # MAIN
 # ---------------------------------------------------------------
+def pick_batch(state):
+    n = len(SEARCHES)
+    if not SEARCHES_PER_RUN or SEARCHES_PER_RUN >= n:
+        return list(SEARCHES)
+    start = state.get("cursor", 0) % n
+    return [SEARCHES[(start + i) % n] for i in range(SEARCHES_PER_RUN)]
+
+
 def run_once():
     state = load_state()
     seen = set(state["seen"])
-    seeded = state["seeded"] and state.get("tag") == SEED_TAG   # tag diverso = azzera l'arretrato
+    if state.get("tag") != SEED_TAG:      # tag diverso = azzera l'arretrato
+        state["seeded"] = False
+        state["seeded_q"] = []
+    seeded_q = set(state.get("seeded_q", []))
+    batch = pick_batch(state)
     session = new_session()
     ok_searches, errors = 0, []
     new_ids, candidates = set(), {}
 
-    for s in SEARCHES:
+    REFRESH_BUDGET[0] = 1
+    blocks = 0
+    for s in batch:
         try:
             session, items = fetch(session, s)
+            blocks = 0
         except Exception as e:
             print(f"[{s['name']}] errore: {e}")
             errors.append(f"{s['name']}: {e}")
+            if any(c in str(e) for c in ("403", "429")):
+                blocks += 1
+            if blocks >= MAX_BLOCKS:
+                print("Vinted blocca le richieste: giro interrotto per non peggiorare il blocco.")
+                break
+            time.sleep(random.uniform(4, 8))
             continue
         ok_searches += 1
+        q_seeded = s["query"] in seeded_q     # prima volta che vedo questa ricerca: memorizzo senza notificare
         for it in items:
             iid = it.get("id")
             if iid is None or iid in seen:
                 continue
             new_ids.add(iid)
-            if seeded and iid not in candidates and passes_prefilter(it):
+            if q_seeded and iid not in candidates and passes_prefilter(it):
                 candidates[iid] = (it, s, parse_price(it.get("price")))
-        time.sleep(3)
+        seeded_q.add(s["query"])
+        time.sleep(random.uniform(3, 6))
 
     sent, ai_calls, discarded = 0, 0, 0
     deferred = set()
@@ -425,32 +454,8 @@ def run_once():
         sent += 1
 
     now = time.time()
-    if ok_searches and not seeded:
+    if ok_searches and not state["seeded"]:
         state["seeded"] = True
         state["tag"] = SEED_TAG
         tg("sendMessage", chat_id=CHAT_ID,
-           text="✅ Bot Vinted attivo (modalità AI: %s). Da ora ricevi le tute Nike nuove." % AI_MODE)
-    if quota_hit and now - state["last_quota_alert"] > ALERT_EVERY:
-        tg("sendMessage", chat_id=CHAT_ID,
-           text="⏳ Limite Gemini raggiunto: i prossimi annunci arrivano senza verifica AI.")
-        state["last_quota_alert"] = now
-    if not ok_searches and errors and now - state["last_alert"] > ALERT_EVERY:
-        tg("sendMessage", chat_id=CHAT_ID,
-           text="⚠️ Il bot Vinted non riesce a leggere le ricerche.\n" + errors[0][:300])
-        state["last_alert"] = now
-    state["seen"] = list(seen | (new_ids - deferred))
-    save_state(state)
-    print(f"Fatto. Modalita AI: {AI_MODE}. Ricerche ok: {ok_searches}/{len(SEARCHES)}. "
-          f"Candidati: {len(candidates)}. Chiamate AI: {ai_calls}. Scartati: {discarded}. "
-          f"Notifiche: {sent}. In coda: {len(deferred)}")
-
-
-if __name__ == "__main__":
-    if not TOKEN or not CHAT_ID:
-        raise SystemExit("Imposta TELEGRAM_TOKEN e TELEGRAM_CHAT_ID")
-    if os.environ.get("LOOP") == "1":
-        while True:
-            run_once()
-            time.sleep(LOOP_SECONDS)
-    else:
-        run_once()
+           text="✅ Bot Vinted attivo (modalità AI: %s). D
